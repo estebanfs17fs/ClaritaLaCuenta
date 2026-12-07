@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package uy.gastos.ui
 
@@ -6,6 +6,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -53,6 +56,7 @@ import uy.gastos.data.Cambios
 import uy.gastos.data.Comercio
 import uy.gastos.data.Cuenta
 import uy.gastos.data.Db
+import uy.gastos.data.RUBROS_SUGERIDOS
 
 @Composable
 fun PantallaComercios(modifier: Modifier) {
@@ -66,7 +70,7 @@ fun PantallaComercios(modifier: Modifier) {
     var editando by remember { mutableStateOf<Comercio?>(null) }
     val visibles = comercios.filter {
         busqueda.isBlank() || it.nombreOriginal.contains(busqueda, true) ||
-            (it.nombrePropio ?: "").contains(busqueda, true)
+            (it.nombrePropio ?: "").contains(busqueda, true) || (it.rubro ?: "").contains(busqueda, true)
     }
     val sinAlias = comercios.count { it.nombrePropio.isNullOrBlank() }
     val scroll = TopAppBarDefaults.enterAlwaysScrollBehavior()
@@ -81,7 +85,7 @@ fun PantallaComercios(modifier: Modifier) {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
                         busqueda, { busqueda = it }, Modifier.fillMaxWidth(),
-                        placeholder = { Text("Buscar por nombre o alias") }, singleLine = true,
+                        placeholder = { Text("Buscar por nombre, alias o rubro") }, singleLine = true,
                         leadingIcon = { Icon(Icons.Filled.Search, null) },
                         trailingIcon = if (busqueda.isNotEmpty()) {
                             { IconButton(onClick = { busqueda = "" }) { Icon(Icons.Filled.Clear, "Borrar búsqueda") } }
@@ -119,7 +123,8 @@ fun PantallaComercios(modifier: Modifier) {
                     headlineContent = { Text(c.nombreMostrado, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     overlineContent = if (tieneAlias) { { Text(c.nombreOriginal) } } else null,
                     supportingContent = {
-                        Text("$destino · ${c.cantidad} ${if (c.cantidad == 1) "compra" else "compras"}" +
+                        Text("$destino · ${c.rubro?.takeIf { it.isNotBlank() } ?: "sin rubro"} · " +
+                            "${c.cantidad} ${if (c.cantidad == 1) "compra" else "compras"}" +
                             if (!tieneAlias) " · sin alias" else "")
                     },
                     trailingContent = {
@@ -133,14 +138,17 @@ fun PantallaComercios(modifier: Modifier) {
         }
     }
 
-    editando?.let { c -> HojaComercio(c, cuentas, db) { editando = null } }
+    editando?.let { c -> HojaComercio(c, cuentas, remember(version) { db.rubrosUsados() }, db) { editando = null } }
 }
 
 @Composable
-private fun HojaComercio(c: Comercio, cuentas: List<Cuenta>, db: Db, cerrar: () -> Unit) {
+private fun HojaComercio(c: Comercio, cuentas: List<Cuenta>, rubrosUsados: List<String>, db: Db, cerrar: () -> Unit) {
     val ids = cuentas.map { it.id }
     var alias by remember { mutableStateOf(c.nombrePropio ?: "") }
     var cuenta by remember { mutableStateOf(c.cuentaId) }
+    var rubro by remember { mutableStateOf(c.rubro ?: "") }
+    // Los sugeridos primero y después los que inventó el usuario, sin repetir.
+    val opcionesRubro = (RUBROS_SUGERIDOS + rubrosUsados).distinctBy { it.lowercase() }
 
     ModalBottomSheet(onDismissRequest = cerrar, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -175,8 +183,28 @@ private fun HojaComercio(c: Comercio, cuentas: List<Cuenta>, db: Db, cerrar: () 
             }
             Text("Se aplica a todas las compras de este comercio, salvo las que cambiaste una por una.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TituloSeccion("Rubro")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                opcionesRubro.forEach { op ->
+                    val elegido = rubro.trim().equals(op, ignoreCase = true)
+                    FilterChip(selected = elegido, onClick = { rubro = if (elegido) "" else op }, label = { Text(op) })
+                }
+            }
+            OutlinedTextField(
+                rubro, { rubro = it }, Modifier.fillMaxWidth(),
+                label = { Text("Rubro") },
+                supportingText = { Text("Elegí uno de arriba o escribí otro. Se usa en los informes.") },
+                singleLine = true,
+                trailingIcon = if (rubro.isNotEmpty()) {
+                    { IconButton(onClick = { rubro = "" }) { Icon(Icons.Filled.Clear, "Quitar rubro") } }
+                } else null,
+            )
             Button(
-                onClick = { db.guardarComercio(c.id, alias, cuenta); cerrar() },
+                onClick = {
+                    // Si escribió un rubro que ya existe con otras mayúsculas, se usa el existente.
+                    val r = opcionesRubro.firstOrNull { it.equals(rubro.trim(), ignoreCase = true) } ?: rubro
+                    db.guardarComercio(c.id, alias, cuenta, r); cerrar()
+                },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             ) { Text("Guardar") }
         }

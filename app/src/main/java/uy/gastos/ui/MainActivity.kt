@@ -9,6 +9,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
@@ -105,6 +107,8 @@ private fun App() {
     val alCambiarPeriodo: (Periodo, LocalDate) -> Unit = { p, f -> periodo = p; ancla = f.toString() }
     // Filtro de cuentas compartido entre Resumen y Movimientos ("" = todas; 0 = Personal).
     var filtroTexto by rememberSaveable { mutableStateOf("") }
+    // Los informes se abren a pantalla completa, encima de las pestañas.
+    var informes by rememberSaveable { mutableStateOf(false) }
     val filtro = filtroTexto.split(",").mapNotNull { it.toLongOrNull() }.toSet()
     val alCambiarFiltro: (Set<Long>) -> Unit = { filtroTexto = it.joinToString(",") }
 
@@ -118,7 +122,16 @@ private fun App() {
         if (pedido != null) Navegacion.pantalla.value = null
     }
 
-    Scaffold(
+    val reducidoInformes = movimientoReducido()
+    AnimatedContent(
+        targetState = informes,
+        transitionSpec = { ejeHorizontal(if (targetState) 1 else -1, reducidoInformes) },
+        label = "informes",
+    ) { abiertos ->
+    if (abiertos) {
+        BackHandler { informes = false }
+        PantallaInformes(Modifier.navigationBarsPadding(), filtro, alCambiarFiltro) { informes = false }
+    } else Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             NavigationBar {
@@ -144,12 +157,15 @@ private fun App() {
             label = "pestana",
         ) { p ->
             when (p) {
-                Pestana.RESUMEN -> PantallaResumen(m, periodo, fecha, alCambiarPeriodo, filtro, alCambiarFiltro)
+                Pestana.RESUMEN -> PantallaResumen(m, periodo, fecha, alCambiarPeriodo, filtro, alCambiarFiltro) {
+                    informes = true
+                }
                 Pestana.MOVIMIENTOS -> PantallaMovimientos(m, periodo, fecha, alCambiarPeriodo, filtro, alCambiarFiltro)
                 Pestana.COMERCIOS -> PantallaComercios(m)
                 Pestana.CUENTAS -> PantallaCuentas(m)
                 Pestana.AJUSTES -> PantallaAjustes(m)
             }
         }
+    }
     }
 }

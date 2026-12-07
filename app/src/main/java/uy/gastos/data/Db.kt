@@ -15,6 +15,7 @@ data class Comercio(
     val nombreOriginal: String,
     val nombrePropio: String?,
     val cuentaId: Long?,
+    val rubro: String?,
     val cantidad: Int,
     val totalUyu: Long,
     val totalUsd: Long,
@@ -38,10 +39,17 @@ data class Movimiento(
     val cuentaComercio: Long?,
     val cuentaEfectiva: Long?, // null = personal
     val origen: String,
+    val rubro: String? = null, // rubro del comercio; null = sin rubro
 ) {
     val nombreMostrado: String
         get() = nombrePropio?.takeIf { it.isNotBlank() } ?: nombreOriginal ?: descripcion.ifBlank { "Sin nombre" }
 }
+
+/** Rubros que se ofrecen siempre al editar un comercio (además de los que el usuario inventó). */
+val RUBROS_SUGERIDOS = listOf(
+    "Supermercado", "Restaurantes y bares", "Recreación", "Transporte", "Combustible",
+    "Salud", "Servicios", "Hogar", "Ropa", "Educación", "Mascotas", "Otros",
+)
 
 data class CorreoNoReconocido(val fecha: String, val asunto: String, val extracto: String)
 
@@ -51,7 +59,7 @@ object Cambios {
     fun avisar() { version.value = version.value + 1 }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", null, 2) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", null, 3) {
 
     companion object {
         @Volatile private var instancia: Db? = null
@@ -72,7 +80,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
             id INTEGER PRIMARY KEY, nombre TEXT NOT NULL UNIQUE, descripcion TEXT NOT NULL DEFAULT '')""")
         db.execSQL("""CREATE TABLE comercios (
             id INTEGER PRIMARY KEY, nombre_original TEXT NOT NULL UNIQUE, nombre_propio TEXT,
-            cuenta_id INTEGER REFERENCES cuentas(id) ON DELETE SET NULL)""")
+            cuenta_id INTEGER REFERENCES cuentas(id) ON DELETE SET NULL, rubro TEXT)""")
         db.execSQL("""CREATE TABLE movimientos (
             id INTEGER PRIMARY KEY, fecha TEXT NOT NULL, tipo TEXT NOT NULL, tarjeta TEXT,
             comercio_id INTEGER REFERENCES comercios(id), descripcion TEXT NOT NULL DEFAULT '',
@@ -89,6 +97,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
         // Versión 2: las anteriores no podían leer el cuerpo de algunos correos.
         // Se olvidan los descartados para que se vuelvan a procesar.
         if (oldVersion < 2) db.execSQL("DELETE FROM correos WHERE estado != 'ok'")
+        // Versión 3: cada comercio puede tener un rubro (supermercado, recreación, etc.) para los informes.
+        if (oldVersion < 3) db.execSQL("ALTER TABLE comercios ADD COLUMN rubro TEXT")
     }
 
     // ---------- Lectura ----------
@@ -98,7 +108,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
     ).mapear { Cuenta(it.getLong(0), it.getString(1), it.getString(2)) }
 
     fun comercios(): List<Comercio> = readableDatabase.rawQuery(
-        """SELECT c.id, c.nombre_original, c.nombre_propio, c.cuenta_id, COUNT(m.id),
+        """SELECT c.id, c.nombre_original, c.nombre_propio, c.cuenta_id, c.rubro, COUNT(m.id),
                   COALESCE(SUM(CASE WHEN m.moneda='UYU' THEN m.monto_centavos END), 0),
                   COALESCE(SUM(CASE WHEN m.moneda='USD' THEN m.monto_centavos END), 0),
                   MAX(m.fecha) AS ultima
@@ -107,12 +117,12 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
            ORDER BY (c.nombre_propio IS NOT NULL AND c.nombre_propio != ''), ultima DESC""", null,
     ).mapear {
         Comercio(it.getLong(0), it.getString(1), it.getStringOrNull(2), it.getLongOrNull(3),
-            it.getInt(4), it.getLong(5), it.getLong(6))
+            it.getStringOrNull(4), it.getInt(5), it.getLong(6), it.getLong(7))
     }
 
     private val SELECT_MOVIMIENTOS = """SELECT m.id, m.fecha, m.tipo, m.tarjeta, m.comercio_id, c.nombre_original,
                   c.nombre_propio, m.descripcion, m.monto_centavos, m.moneda, m.asignacion, m.cuenta_id, c.cuenta_id,
-                  $CUENTA_EFECTIVA, m.origen
+                  $CUENTA_EFECTIVA, m.origen, c.rubro
            FROM movimientos m LEFT JOIN comercios c ON c.id = m.comercio_id"""
 
     private fun leerMovimiento(it: Cursor) = Movimiento(
@@ -121,6 +131,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
         nombrePropio = it.getStringOrNull(6), descripcion = it.getString(7), montoCentavos = it.getLong(8),
         moneda = it.getString(9), asignacion = it.getString(10), cuentaId = it.getLongOrNull(11),
         cuentaComercio = it.getLongOrNull(12), cuentaEfectiva = it.getLongOrNull(13), origen = it.getString(14),
+        rubro = it.getStringOrNull(15),
     )
 
     /** Movimientos con fecha en [desde, hasta). Fechas en formato ISO "yyyy-MM-dd". */
@@ -232,8 +243,14 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "gastos.db", 
         Cambios.avisar()
     }
 
-    fun guardarComercio(id: Long, nombrePropio: String?, cuentaId: Long?) {
+    /** Rubros ya usados en algún comercio, para ofrecerlos junto a los sugeridos. */
+    fun rubrosUsados(): List<String> = readableDatabase.rawQuery(
+        "SELECT DISTINCT rubro FROM comercios WHERE rubro IS NOT NULL AND rubro != '' ORDER BY rubro COLLATE NOCASE", null,
+    ).mapear { it.getString(0) }
+
+    fun guardarComercio(id: Long, nombrePropio: String?, cuentaId: Long?, rubro: String?) {
         writableDatabase.update("comercios", ContentValues().apply {
+            if (rubro.isNullOrBlank()) putNull("rubro") else put("rubro", rubro.trim())
             if (nombrePropio.isNullOrBlank()) putNull("nombre_propio") else put("nombre_propio", nombrePropio.trim())
             if (cuentaId == null) putNull("cuenta_id") else put("cuenta_id", cuentaId)
         }, "id = ?", arrayOf(id.toString()))
