@@ -30,6 +30,9 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -66,7 +69,7 @@ private data class Barra(val rango: Rango, val etiqueta: String, val porciones: 
 @Composable
 fun PantallaResumen(
     modifier: Modifier, periodo: Periodo, ancla: LocalDate, alCambiar: (Periodo, LocalDate) -> Unit,
-    filtro: Set<Long>, alCambiarFiltro: (Set<Long>) -> Unit,
+    filtro: Set<Long>, alCambiarFiltro: (Set<Long>) -> Unit, alAbrirInformes: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val version by Cambios.version.collectAsState()
@@ -120,6 +123,9 @@ fun PantallaResumen(
             TopAppBar(
                 title = { Text("Resumen") }, scrollBehavior = scroll,
                 navigationIcon = { Box(Modifier.padding(start = 4.dp)) { LogoTicket(36.dp) } },
+                actions = {
+                    IconButton(onClick = alAbrirInformes) { Icon(Icons.Filled.Insights, "Informes") }
+                },
             )
         },
     ) { relleno ->
@@ -228,6 +234,10 @@ fun PantallaResumen(
                                 Text(nombre, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1)
                                 Text(dinero(monto, moneda), fontWeight = FontWeight.Medium)
                             }
+                        }
+                        OutlinedButton(onClick = alAbrirInformes, Modifier.fillMaxWidth()) {
+                            Icon(Icons.Filled.Insights, null, Modifier.size(18.dp))
+                            Text("Informe por comercio y rubro", Modifier.padding(start = 8.dp))
                         }
                     }
                 }
